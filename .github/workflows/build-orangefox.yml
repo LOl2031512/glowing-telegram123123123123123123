@@ -46,13 +46,16 @@ jobs:
 
       - name: Build
         run: |
+          # AOSP's envsetup/lunch return non-zero in normal use, so bash -e must be off
+          set +e
+          set -o pipefail
+          exec > >(tee ~/build.log) 2>&1
           cd ~/fox_12.1
           export ALLOW_MISSING_DEPENDENCIES=true LC_ALL=C
           export FOX_BUILD_DEVICE=gauguin FOX_BUILD_TYPE=Unofficial OF_MAINTAINER=nvmop
           source build/envsetup.sh
-          lunch twrp_gauguin-eng
-          set -o pipefail
-          mka adbd recoveryimage -j3 2>&1 | tee ~/build.log
+          lunch twrp_gauguin-eng || exit 1
+          mka adbd recoveryimage -j3
 
       - name: Upload build log
         if: always()
