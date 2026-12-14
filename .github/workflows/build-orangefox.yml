@@ -1,0 +1,64 @@
+name: Build OrangeFox (gauguin)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    env:
+      # Third-party tree with its own kernel and decryption blobs, pinned to the commit reviewed
+      TREE: https://github.com/RustleMaples/twrp_device_xiaomi_gauguin
+      TREE_REV: f39b1f35008741ba445253535c5b47a4dbc85a8b
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          swap-storage: false
+
+      - name: Swap and build tools
+        run: |
+          sudo swapoff -a
+          sudo fallocate -l 16G /swapfile-build
+          sudo chmod 600 /swapfile-build
+          sudo mkswap /swapfile-build
+          sudo swapon /swapfile-build
+          git clone --depth=1 https://gitlab.com/OrangeFox/misc/scripts ~/scripts
+          cd ~/scripts && sudo bash setup/android_build_env.sh
+          git config --global user.name builder
+          git config --global user.email builder@example.com
+
+      - name: Sync OrangeFox 12.1
+        run: |
+          git clone https://gitlab.com/OrangeFox/sync.git ~/sync
+          cd ~/sync && ./orangefox_sync.sh --branch 12.1 --path "$HOME/fox_12.1"
+
+      - name: Add device tree
+        run: |
+          cd ~/fox_12.1
+          git clone "$TREE" device/xiaomi/gauguin
+          git -C device/xiaomi/gauguin checkout "$TREE_REV"
+          # header v2 recovery needs its dtbo packed into the image
+          echo 'BOARD_INCLUDE_RECOVERY_DTBO := true' >> device/xiaomi/gauguin/BoardConfig.mk
+          [ -d device/qcom/twrp-common ] || git clone --depth=1 -b android-12.1 \
+            https://github.com/TeamWin/android_device_qcom_twrp-common device/qcom/twrp-common
+
+      - name: Build
+        run: |
+          cd ~/fox_12.1
+          export ALLOW_MISSING_DEPENDENCIES=true LC_ALL=C
+          export FOX_BUILD_DEVICE=gauguin FOX_BUILD_TYPE=Unofficial OF_MAINTAINER=nvmop
+          source build/envsetup.sh
+          lunch twrp_gauguin-eng
+          mka adbd recoveryimage -j3
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrangeFox-gauguin
+          if-no-files-found: error
+          path: |
+            ~/fox_12.1/out/target/product/gauguin/OrangeFox*.img
+            ~/fox_12.1/out/target/product/gauguin/OrangeFox*.zip
+            ~/fox_12.1/out/target/product/gauguin/recovery.img
